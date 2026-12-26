@@ -2,12 +2,8 @@ import streamlit as st
 import pandas as pd
 import matplotlib.pyplot as plt
 import numpy as np
-import random
-import math
 import io
-import time
 import re
-import string
 from scipy.optimize import least_squares
 from scipy import stats
 import requests
@@ -48,13 +44,13 @@ def to_float(s):
     except (TypeError, ValueError):
         return None
 
-def kd_guess(data, idx, name):
+def kd_guess(data, idx, name, steepest="max"):
     g = data[data["idx"] == idx]
     dFP = np.r_[0, np.diff(g["FP"].to_numpy())]
     dlog = np.r_[1, np.diff(np.log10(g[name].to_numpy()))]
     slope_log = dFP / dlog
-
-    K_d_guess = g[name].to_numpy()[np.argmin(slope_log)]
+    pick = np.argmax if steepest == "max" else np.argmin
+    K_d_guess = g[name].to_numpy()[pick(slope_log)]
 
     return K_d_guess
 
@@ -89,6 +85,22 @@ def set_latex_font():
     hr { margin: 0.25rem 0 !important; }
     [data-testid="stElementContainer"]:has(hr),
     [data-testid="stMarkdown"]:has(hr) { margin: -0.1rem 0 !important; }
+    .st-key-comp_dl_row {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        gap: 0.5rem !important;
+    }
+    [class*="st-key-"][class*="_dl_row"] {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        gap: 0.5rem !important;
+    }
+    [class*="st-key-"][class*="_dl_row"] > div {
+        width: auto !important;
+        flex: 0 0 auto !important;
+    }
     </style>
     """, unsafe_allow_html=True)
 
@@ -104,7 +116,7 @@ def saturation():
         file = c3.file_uploader("Input must have 3 tab-delimited columns: Integrin Concentration, Peptide Concentration, FP").getvalue().decode("utf-8") or None
     except:
         pass
-    button = c4.download_button("Example", data=get_drive_file('1pX83LRyk1RqraNRrAEeIN8vmGICxQVHB'), file_name="example_saturation_binding_input.txt", mime="text/txt", icon=":material/download:")
+    button = c4.download_button("Example", data=get_drive_file('1pX83LRyk1RqraNRrAEeIN8vmGICxQVHB'), file_name="example_saturation_binding_input.txt", mime="text/plain", icon=":material/download:")
     
     accurate = st.checkbox("Probe Concentration Accurate?", False)
     st.divider()
@@ -204,10 +216,17 @@ def saturation():
         colors = plt.cm.tab10.colors
 
         fig, ax = plt.subplots(figsize=(5, 5))
+        curve_dfs = []
         for k, lab in enumerate(labels):
             m = ix == k
             ax.scatter(Ci[m], y[m], color=colors[k % 10], s=25, zorder=2)
-            ax.plot(grid * s, model_formula(grid, peps_nM[k], Kd_nM, Af_fit, Ab_fit, cfac_fit, k), color=colors[k % 10], lw=2, label=lab, zorder=3)
+            fp_curve = model_formula(grid, peps_nM[k], Kd_nM, Af_fit, Ab_fit, cfac_fit, k)
+            ax.plot(grid * s, fp_curve, color=colors[k % 10], lw=2, label=lab, zorder=3)
+
+            curve_dfs.append(pd.DataFrame({
+                "Integrin concentration (M)": grid * s,
+                "Predicted FP": fp_curve,
+            }))
             
         ax.set_xscale("log")
         ax.set_xlabel(x_label, fontsize=text_size)
@@ -226,7 +245,12 @@ def saturation():
 
         svg_buf = io.BytesIO()
         fig.savefig(svg_buf, format="svg", bbox_inches="tight")
-        st.download_button("Download plot (.svg)", data=svg_buf.getvalue(), file_name="saturation_plot.svg", mime="image/svg+xml", key=101)
+
+        with st.container(key="sat_dl_row"):
+            st.download_button("Plot (.svg)", data=svg_buf.getvalue(), file_name="saturation_plot.svg", mime="image/svg+xml", key="sat_svg", icon=":material/download:")
+            for k, (lab, df_k) in enumerate(zip(labels, curve_dfs)):
+                safe = re.sub(r"[^\w\-]+", "_", str(lab))
+                st.download_button(f"{lab} Fitting Curve (.csv)", data=df_k.to_csv(index=False), file_name=f"{safe}_fitted_curve.csv", mime="text/csv", key=f"sat_curve_{k}")
         plt.close(fig)
 
 def competitive():
@@ -238,7 +262,7 @@ def competitive():
         file = c3.file_uploader("Input must have 3 tab-delimited columns: Competitor Concentration, FP, Competitor ID").getvalue().decode("utf-8")
     except:
         pass
-    button = c4.download_button("Example", data=get_drive_file('1C80uKxInhyn38GjZBwp75kkgdIhf3d8d'), file_name="example_competitive_binding_input.txt", mime="text/txt", icon=":material/download:")
+    button = c4.download_button("Example", data=get_drive_file('1C80uKxInhyn38GjZBwp75kkgdIhf3d8d'), file_name="example_competitive_binding_input.txt", mime="text/plain", icon=":material/download:")
 
     st.markdown('All numerical inputs should be provided in E notation (e.g., 1e-8) or as a float (e.g., 0.000143)')
     c1, c2 = st.columns(2)
@@ -256,7 +280,7 @@ def competitive():
         data = data[data["C.competitor"] != 0].sort_values(["idx", "C.competitor"]).reset_index(drop=True)
         n = len(set(data["ID"]))
 
-        ic50_guess = np.array([kd_guess(data, i, "C.competitor") for i in range(max(data["idx"])+1)])
+        ic50_guess = np.array([kd_guess(data, i, "C.competitor", steepest="min") for i in range(max(data["idx"])+1)])
 
         dose_fit = least_squares(simple_dose_curve, np.r_[min(data['FP']), max(data['FP']), ic50_guess],
                                  args=(data['C.competitor'].to_numpy(), data['FP'].to_numpy(), data['idx'].to_numpy()),
@@ -274,8 +298,8 @@ def competitive():
         defaults = {"Af": Af_guess, "Ab": Ab_guess, "cf": 1.0}
 
         st.markdown("**Initial values**")
-        use_custom = st.checkbox("Use custom initial values", False, key="comp_custom_init")
-
+        st.markdown("We strongly recommend that you use the default initial values for fitting the competitor concentration curve.")
+        
         with st.expander("How are the default initial values calculated?"):
             st.markdown(r"""If you don't supply initial values, they are estimated using a dose–response curve:""")
             st.markdown(r"$$\mathrm{FP} = \mathrm{bottom} + \frac{\mathrm{top}-\mathrm{bottom}}{1 + [\mathrm{Competitor}]/\mathrm{IC}_{50}}$$", text_alignment="center")
@@ -293,10 +317,12 @@ def competitive():
                             **Integrin correction factor** starts at $1$ (only fitted when the integrin concentration is marked inaccurate).
                             """)
 
+        st.markdown("However, if you are confident in your initial values, you can click the checkbox below and provide your estimates.")
+        use_custom = st.checkbox("Use custom initial values", False, key="comp_custom_init")
+
         ids = list(data["ID"].cat.categories)
         cols = st.columns(len(ids))
-        kd_txt = [sci_box(f"$K_d$ ({lab}) (M)", Kd_guess_M[i], f"init_kd_{i}", not use_custom)
-                  for i, (col, lab) in enumerate(zip(cols, ids))]
+        kd_txt = [cols[i].text_input(f"$K_d$ ({lab}) (M)", f"{Kd_guess_M[i]:.4g}", key=f"init_kd_{i}_{Kd_guess_M[i]:.4e}", disabled=not use_custom) for i, lab in enumerate(ids)]
         c1, c2, c3 = st.columns(3)
         af_txt = c1.text_input("FP free", f"{defaults['Af']:.4g}", key=f"init_af_{defaults['Af']:.4e}", disabled=not use_custom)
         ab_txt = c2.text_input("FP bound", f"{defaults['Ab']:.4g}", key=f"init_ab_{defaults['Ab']:.4e}", disabled=not use_custom)
@@ -383,13 +409,18 @@ def competitive():
 
         colors = plt.cm.tab10.colors
         fig, ax = plt.subplots(figsize=(5, 5))
+        curve_dfs = []
         for k, lab in enumerate(ids):
             m = idx_arr == k
             ax.scatter(Cc_raw[m], y_arr[m], color=colors[k % 10], s=25, zorder=2)
 
-            fp_curve = competitive_curve(fit.x, Kd_n, grid, Cp_n, Ci_n,
-                                         np.full(grid.shape, k), accurate, np.zeros_like(grid))
+            fp_curve = competitive_curve(fit.x, Kd_n, grid, Cp_n, Ci_n, np.full(grid.shape, k), accurate, np.zeros_like(grid))
             ax.plot(grid * s, fp_curve, color=colors[k % 10], lw=2, label=lab, zorder=3)
+
+            curve_dfs.append(pd.DataFrame({
+                "Competitor concentration (M)": grid * s,
+                "Predicted FP": fp_curve,
+            }))
 
         ax.set_xscale("log")
         ax.set_xlabel(x_label, fontsize=text_size)
@@ -409,8 +440,14 @@ def competitive():
         svg_buf = io.BytesIO()
         fig.savefig(svg_buf, format="svg", bbox_inches="tight")
 
-        st.download_button("Download plot (.svg)", data=svg_buf.getvalue(), file_name="saturation_plot.svg", mime="image/svg+xml", key=102)
+        with st.container(key="comp_dl_row"):
+            st.download_button("Plot (.svg)", data=svg_buf.getvalue(), file_name="competitive_plot.svg", mime="image/svg+xml", key="comp_svg", icon=":material/download:")
+            for k, (lab, df_k) in enumerate(zip(ids, curve_dfs)):
+                safe = re.sub(r"[^\w\-]+", "_", str(lab))
+                st.download_button(f"{lab} Fitting Curve (.csv)", data=df_k.to_csv(index=False), file_name=f"{safe}_fitted_curve.csv", mime="text/csv", key=f"comp_curve_{k}")
         plt.close(fig)
+    elif file is not None:
+        st.info("Enter valid numbers for the integrin concentration, peptide concentration and $K_d$ to run the fit.")
 
 def main():
     set_latex_font()
