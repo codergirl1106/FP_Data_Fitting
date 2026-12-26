@@ -91,7 +91,10 @@ def set_latex_font():
     [data-testid="stMarkdown"]:has(hr) { margin: -0.1rem 0 !important; }
     </style>
     """, unsafe_allow_html=True)
-    
+
+def sci_box(label, value, key, disabled):
+    return st.text_input(label, f"{value:.4g}", key=f"{key}_{value:.4e}", disabled=disabled)
+
 def saturation():
     st.subheader("Saturation Fitting\n")
 
@@ -266,6 +269,52 @@ def competitive():
         K_d_competitor_guess = (dose_fit.x[2:] / s) * Cp_n / Ci_n      # ic50 in nM -> Kd guess in nM
         Af_guess = dose_fit.x[0]
         Ab_guess = dose_fit.x[1] + Kd_n / Ci_n * (dose_fit.x[1] - dose_fit.x[0])
+
+        Kd_guess_M = K_d_competitor_guess * s
+        defaults = {"Af": Af_guess, "Ab": Ab_guess, "cf": 1.0}
+
+        st.markdown("**Initial values**")
+        use_custom = st.checkbox("Use custom initial values", False, key="comp_custom_init")
+
+        with st.expander("How are the default initial values calculated?"):
+            st.markdown(r"""If you don't supply initial values, they are estimated using a dose–response curve:""")
+            st.markdown(r"$$\mathrm{FP} = \mathrm{bottom} + \frac{\mathrm{top}-\mathrm{bottom}}{1 + [\mathrm{Competitor}]/\mathrm{IC}_{50}}$$", text_alignment="center")
+            st.markdown(r"""
+                            The bottom and top parameters are shared and a separate $\mathrm{IC}_{50}$ is fitted for each competitor.
+
+                            The starting $\mathrm{IC}_{50}$ for this pre-fit is the competitor concentration where FP falls fastest on a log scale.
+
+                            **FP$_\mathrm{free}$** $=$ bottom of the pre-fit (the lowest plateau).
+
+                            **FP$_\mathrm{bound}$** $=$ top $+ \frac{K_d}{[\mathrm{integrin}]}(\mathrm{top}-\mathrm{bottom})$. The top plateau is raised to account for probe that is not bound even without competitor (it uses the probe $K_d$ and the integrin concentration).
+
+                            **$K_{d,\mathrm{competitor}}$** $= \mathrm{IC}_{50}\cdot\frac{[\mathrm{peptide}]}{[\mathrm{integrin}]}$, one value per competitor.
+
+                            **Integrin correction factor** starts at $1$ (only fitted when the integrin concentration is marked inaccurate).
+                            """)
+
+        ids = list(data["ID"].cat.categories)
+        cols = st.columns(len(ids))
+        kd_txt = [sci_box(f"$K_d$ ({lab}) (M)", Kd_guess_M[i], f"init_kd_{i}", not use_custom)
+                  for i, (col, lab) in enumerate(zip(cols, ids))]
+        c1, c2, c3 = st.columns(3)
+        af_txt = c1.text_input("FP free", f"{defaults['Af']:.4g}", key=f"init_af_{defaults['Af']:.4e}", disabled=not use_custom)
+        ab_txt = c2.text_input("FP bound", f"{defaults['Ab']:.4g}", key=f"init_ab_{defaults['Ab']:.4e}", disabled=not use_custom)
+        if not accurate:
+            cf_txt = c3.text_input("Integrin correction factor", "1", key="init_cf", disabled=not use_custom)
+
+        if use_custom:
+            kd_vals = [to_float(t) for t in kd_txt]
+            af_val, ab_val = to_float(af_txt), to_float(ab_txt)
+            cf_val = to_float(cf_txt) if not accurate else 1.0
+            if None in kd_vals or af_val is None or ab_val is None or cf_val is None:
+                st.warning("One or more initial values are not positive numbers. Using the automatic initial values instead.")
+            else:
+                K_d_competitor_guess = np.array(kd_vals) / s
+                Af_guess, Ab_guess = af_val, ab_val
+                cf_start = cf_val
+            
+        cf_start = locals().get("cf_start", 1.0)
 
         if accurate:
             p0 = np.r_[Ab_guess, Af_guess, K_d_competitor_guess]
