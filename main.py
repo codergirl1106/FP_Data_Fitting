@@ -319,7 +319,7 @@ def competitive():
         if accurate:
             p0 = np.r_[Ab_guess, Af_guess, K_d_competitor_guess]
         else:
-            p0 = np.r_[Ab_guess, Af_guess, 1.0, K_d_competitor_guess]
+            p0 = np.r_[Ab_guess, Af_guess, cf_start, K_d_competitor_guess]
 
         fit = least_squares(
             competitive_curve, p0,
