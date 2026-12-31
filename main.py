@@ -248,6 +248,8 @@ def saturation():
 
         with st.container(key="sat_dl_row"):
             st.download_button("Plot (.svg)", data=svg_buf.getvalue(), file_name="saturation_plot.svg", mime="image/svg+xml", key="sat_svg", icon=":material/download:")
+            all_curves = pd.concat([df_k.assign(Probe=str(lab)) for lab, df_k in zip(labels, curve_dfs)],ignore_index=True)
+            st.download_button("All Fitting Curves (.csv)", data=all_curves.to_csv(index=False), file_name="all_saturation_fitted_curves.csv", mime="text/csv", key="sat_curve_all")
             for k, (lab, df_k) in enumerate(zip(labels, curve_dfs)):
                 safe = re.sub(r"[^\w\-]+", "_", str(lab))
                 st.download_button(f"{lab} Fitting Curve (.csv)", data=df_k.to_csv(index=False), file_name=f"{safe}_fitted_curve.csv", mime="text/csv", key=f"sat_curve_{k}")
@@ -275,6 +277,7 @@ def competitive():
     Ci_val, Cp_val, Kd_val = to_float(Cintegrin), to_float(Cpeptide), to_float(K_d)
     if file != None and None not in (Ci_val, Cp_val, Kd_val):
         data = pd.read_csv(io.StringIO(file), sep="\t", header=None, names=["C.competitor", "FP", "ID"])
+        print(data)
         data["ID"] = pd.Categorical(data["ID"], categories=sorted(set(data["ID"])), ordered=True)
         data["idx"] = data["ID"].cat.codes.to_numpy()
         data = data[data["C.competitor"] != 0].sort_values(["idx", "C.competitor"]).reset_index(drop=True)
@@ -442,6 +445,8 @@ def competitive():
 
         with st.container(key="comp_dl_row"):
             st.download_button("Plot (.svg)", data=svg_buf.getvalue(), file_name="competitive_plot.svg", mime="image/svg+xml", key="comp_svg", icon=":material/download:")
+            all_curves = pd.concat([df_k.assign(Competitor=str(lab)) for lab, df_k in zip(ids, curve_dfs)],ignore_index=True)
+            st.download_button("All Fitting Curves (.csv)", data=all_curves.to_csv(index=False), file_name="all_competitive_fitted_curves.csv", mime="text/csv", key="comp_curve_all")
             for k, (lab, df_k) in enumerate(zip(ids, curve_dfs)):
                 safe = re.sub(r"[^\w\-]+", "_", str(lab))
                 st.download_button(f"{lab} Fitting Curve (.csv)", data=df_k.to_csv(index=False), file_name=f"{safe}_fitted_curve.csv", mime="text/csv", key=f"comp_curve_{k}")
